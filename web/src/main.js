@@ -36,6 +36,7 @@ const uniforms = {
   uPxPerUnit: { value: 1.0 },
   uHighlight: { value: -1.0 },
   uPalette:   { value: PALETTE },
+  uShowExpression: { value: 0.0 },
 };
 
 function updatePointScale() {
@@ -46,6 +47,7 @@ window.addEventListener('resize', updatePointScale);
 updatePointScale();
 
 let points = null, material = null, manifest = null, clusterCodes = null, markers = null;
+let genesIndex = null;
 
 async function loadCells(embeddingName = 'pca') {
   if (points) {
@@ -62,13 +64,12 @@ async function loadCells(embeddingName = 'pca') {
   const clusterFile = isSynthetic ? emb.cluster_file : manifest.obs.cluster.file;
   clusterCodes = await loadU8('/data/' + clusterFile);
   markers = await loadJSON('/data/' + manifest.markers);
-
-  if (positions.length !== nCells * 3) throw new Error('positions: size mismatch');
-  if (clusterCodes.length !== nCells) throw new Error('cluster codes: size mismatch');
+  genesIndex = await loadJSON('/data/genes.json');
 
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute('aCluster', new THREE.BufferAttribute(clusterCodes, 1));
+  geometry.setAttribute('aValue', new THREE.BufferAttribute(new Uint8Array(nCells), 1, true));
 
   material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader });
   points = new THREE.Points(geometry, material);
@@ -77,20 +78,58 @@ async function loadCells(embeddingName = 'pca') {
 
   const label = isSynthetic ? 'SYNTHETIC' : 'PCA';
   hudInfo = `${nCells} cells · ${label} · ${manifest.obs.cluster.categories.length} clusters`;
+
+  populateGeneSelect();
+}
+
+function populateGeneSelect() {
+  const sel = document.getElementById('geneSelect');
+  if (!sel) return;
+  sel.innerHTML = '<option value="">Cluster colours</option>';
+  for (const g of Object.keys(genesIndex.genes)) {
+    const opt = document.createElement('option');
+    opt.value = g;
+    opt.textContent = g;
+    sel.appendChild(opt);
+  }
+}
+
+async function showGene(gene) {
+  if (!gene || !points) {
+    uniforms.uShowExpression.value = 0.0;
+    hudInfo = `${manifest.n_cells} cells · PCA · ${manifest.obs.cluster.categories.length} clusters`;
+    return;
+  }
+  const info = genesIndex.genes[gene];
+  const data = await loadU8('/data/' + info.file);
+  points.geometry.attributes.aValue.array.set(data);
+  points.geometry.attributes.aValue.needsUpdate = true;
+  uniforms.uShowExpression.value = 1.0;
+  hudInfo = `${manifest.n_cells} cells · ${gene} (log-norm, 0=not detected, ≥${info.hi.toFixed(2)}=clipped)`;
 }
 
 loadCells().catch((err) => { console.error(err); hud.textContent = String(err); });
 
-// Dataset selector
-const selector = document.createElement('select');
-selector.style.cssText = 'position:fixed;top:40px;left:10px;z-index:10;padding:4px;';
-selector.innerHTML = `
-  <option value="pca">Real (PCA)</option>
-  <option value="synth_100k">Synthetic 100k</option>
-  <option value="synth_500k">Synthetic 500k</option>
-`;
-selector.addEventListener('change', () => loadCells(selector.value));
-document.body.appendChild(selector);
+// Gene selector
+const geneSelect = document.createElement('select');
+geneSelect.id = 'geneSelect';
+geneSelect.style.cssText = 'position:fixed;top:40px;left:10px;z-index:10;padding:4px;';
+geneSelect.addEventListener('change', () => showGene(geneSelect.value));
+document.body.appendChild(geneSelect);
+
+// Uncertainty button
+const uncBtn = document.createElement('button');
+uncBtn.textContent = 'Show Uncertainty';
+uncBtn.style.cssText = 'position:fixed;top:70px;left:10px;z-index:10;padding:4px;';
+uncBtn.addEventListener('click', async () => {
+  if (!points) return;
+  const data = await loadU8('/data/obs_uncertainty.u8');
+  points.geometry.attributes.aValue.array.set(data);
+  points.geometry.attributes.aValue.needsUpdate = true;
+  uniforms.uShowExpression.value = 1.0;
+  hudInfo = 'Uncertainty (higher = brighter) · distance to cluster center';
+});
+document.body.appendChild(uncBtn);
 
 const tooltip = document.getElementById('tooltip');
 
@@ -129,7 +168,7 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   }
 });
 
-function update(dt) { /* nothing to animate yet */ }
+function update(dt) {}
 // ---- CONTENT END ----
 
 const hud = document.getElementById('hud');
@@ -147,7 +186,7 @@ function animate(now) {
   if (now - last > 500) {
     const fps = Math.round(frames * 1000 / (now - last));
     const r = renderer.info.render;
-    hud.textContent = `${hudInfo} · ${r.calls} calls · ${r.points} points · ${r.triangles} triangles · ${fps} FPS`;
+    hud.textContent = `${hudInfo} · ${r.calls} calls · ${r.points} points · ${fps} FPS`;
     frames = 0; last = now;
   }
 }
