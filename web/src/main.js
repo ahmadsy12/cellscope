@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { loadManifest, loadF32, loadU8, loadJSON } from './data.js';
+import { loadPreservation } from './embeddings.js';
 import vertexShader from './shaders/points.vert.glsl?raw';
 import fragmentShader from './shaders/points.frag.glsl?raw';
+import { initEmbeddingUI } from './ui-embeddings.js';
+import { stepMorph } from './morph.js';
+import { loadNeighbours, markNeighbourhood } from './neighbours.js';
+import { renderViews, updateAspect } from './compare.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
@@ -19,8 +24,7 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 
 window.addEventListener('resize', () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
+  updateAspect();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
@@ -36,7 +40,9 @@ const uniforms = {
   uPxPerUnit: { value: 1.0 },
   uHighlight: { value: -1.0 },
   uPalette:   { value: PALETTE },
-  uShowExpression: { value: 0.0 },
+  uMix:       { value: 0.0 },
+  uDimOthers: { value: 0.0 },
+  uShowPres:  { value: 0.0 },
 };
 
 function updatePointScale() {
@@ -47,103 +53,80 @@ window.addEventListener('resize', updatePointScale);
 updatePointScale();
 
 let points = null, material = null, manifest = null, clusterCodes = null, markers = null;
-let genesIndex = null;
 
-async function loadCells(embeddingName = 'pca') {
-  if (points) {
-    scene.remove(points);
-    points.geometry.dispose();
-  }
-
+async function loadCells(name = 'pca') {
   manifest = await loadManifest();
-  const emb = manifest.embeddings[embeddingName];
-  const nCells = emb.n_cells || manifest.n_cells;
-  const isSynthetic = emb.synthetic || false;
-
+  const emb = manifest.embeddings[name];
   const positions = await loadF32('/data/' + emb.file);
-  const clusterFile = isSynthetic ? emb.cluster_file : manifest.obs.cluster.file;
-  clusterCodes = await loadU8('/data/' + clusterFile);
-  markers = await loadJSON('/data/' + manifest.markers);
-  genesIndex = await loadJSON('/data/genes.json');
+  clusterCodes = await loadU8('/data/' + manifest.obs.cluster.file);
+  markers = manifest.markers ? await loadJSON('/data/' + manifest.markers) : null;
 
+  const n = manifest.n_cells;
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aPosB', new THREE.BufferAttribute(new Float32Array(positions), 3));
   geometry.setAttribute('aCluster', new THREE.BufferAttribute(clusterCodes, 1));
-  geometry.setAttribute('aValue', new THREE.BufferAttribute(new Uint8Array(nCells), 1, true));
+  geometry.setAttribute('aValue', new THREE.BufferAttribute(new Uint8Array(n), 1, true));
+  geometry.setAttribute('aSelected', new THREE.BufferAttribute(new Uint8Array(n), 1));
 
   material = new THREE.ShaderMaterial({ uniforms, vertexShader, fragmentShader });
   points = new THREE.Points(geometry, material);
   scene.add(points);
   window.cs.points = points;
+  Object.assign(window.cs, { points, material, uniforms, manifest, embedding: name });
 
-  const label = isSynthetic ? 'SYNTHETIC' : 'PCA';
-  hudInfo = `${nCells} cells · ${label} · ${manifest.obs.cluster.categories.length} clusters`;
-
-  populateGeneSelect();
+  hudInfo = `${n} cells ${name} ${manifest.obs.cluster.categories.length} clusters`;
 }
 
-function populateGeneSelect() {
-  const sel = document.getElementById('geneSelect');
-  if (!sel) return;
-  sel.innerHTML = '<option value="">Cluster colours</option>';
-  for (const g of Object.keys(genesIndex.genes)) {
-    const opt = document.createElement('option');
-    opt.value = g;
-    opt.textContent = g;
-    sel.appendChild(opt);
-  }
-}
+const presSelect = document.createElement('select');
+presSelect.style.cssText = 'position:fixed;left:12px;top:36px;';
+presSelect.innerHTML = `
+  <option value="cluster">Cluster</option>
+  <option value="knnpres">Neighbourhood preservation</option>
+`;
 
-async function showGene(gene) {
-  if (!gene || !points) {
-    uniforms.uShowExpression.value = 0.0;
-    hudInfo = `${manifest.n_cells} cells · PCA · ${manifest.obs.cluster.categories.length} clusters`;
-    return;
-  }
-  const info = genesIndex.genes[gene];
-  const data = await loadU8('/data/' + info.file);
-  points.geometry.attributes.aValue.array.set(data);
-  points.geometry.attributes.aValue.needsUpdate = true;
-  uniforms.uShowExpression.value = 1.0;
-  hudInfo = `${manifest.n_cells} cells · ${gene} (log-norm, 0=not detected, ≥${info.hi.toFixed(2)}=clipped)`;
-}
-
-loadCells().catch((err) => { console.error(err); hud.textContent = String(err); });
-
-// Gene selector
-const geneSelect = document.createElement('select');
-geneSelect.id = 'geneSelect';
-geneSelect.style.cssText = 'position:fixed;top:40px;left:10px;z-index:10;padding:4px;';
-geneSelect.addEventListener('change', () => showGene(geneSelect.value));
-document.body.appendChild(geneSelect);
-
-// Uncertainty button
-const uncBtn = document.createElement('button');
-uncBtn.textContent = 'Show Uncertainty';
-uncBtn.style.cssText = 'position:fixed;top:70px;left:10px;z-index:10;padding:4px;';
-uncBtn.addEventListener('click', async () => {
+async function syncPreservation() {
   if (!points) return;
-  const data = await loadU8('/data/obs_uncertainty.u8');
-  points.geometry.attributes.aValue.array.set(data);
-  points.geometry.attributes.aValue.needsUpdate = true;
-  uniforms.uShowExpression.value = 1.0;
-  hudInfo = 'Uncertainty (higher = brighter) · distance to cluster center';
-});
-document.body.appendChild(uncBtn);
+  if (presSelect.value === 'knnpres') {
+    const q = await loadPreservation(window.cs.embedding);
+    if (q) {
+      points.geometry.attributes.aValue.array.set(q);
+      points.geometry.attributes.aValue.needsUpdate = true;
+      uniforms.uShowPres.value = 1.0;
+      hudInfo = `fraction of the 15 nearest neighbours kept (${window.cs.embedding})`;
+    }
+  } else {
+    uniforms.uShowPres.value = 0.0;
+    hudInfo = `${manifest.n_cells} cells ${window.cs.embedding} ${manifest.obs.cluster.categories.length} clusters`;
+  }
+}
+
+window.cs.onEmbeddingChanged = syncPreservation;
+presSelect.addEventListener('change', syncPreservation);
+document.body.appendChild(presSelect);
+
+loadCells()
+  .then(loadNeighbours)
+  .then(initEmbeddingUI)
+  .catch((err) => { console.error(err); hud.textContent = String(err); });
 
 const tooltip = document.getElementById('tooltip');
 
 function describeCell(i) {
   const label = manifest.obs.cluster.categories[clusterCodes[i]];
-  const top = markers.markers[label].slice(0, 3).map((m) => m.gene).join(', ');
-  return `cell ${i}<br>cluster ${label}<br>top markers: ${top}`;
+  if (markers && markers.markers && markers.markers[label]) {
+    const top = markers.markers[label].slice(0, 3).map((m) => m.gene).join(', ');
+    return `cell ${i}<br>cluster ${label}<br>top markers: ${top}`;
+  }
+  return `cell ${i}<br>cluster ${label}`;
 }
 
 function showTooltip(i, x, y) {
-  if (i < 0) { 
-    tooltip.style.display = 'none'; 
-    uniforms.uHighlight.value = -1; 
-    return; 
+  markNeighbourhood(i);
+  if (i < 0) {
+    tooltip.style.display = 'none';
+    uniforms.uHighlight.value = -1;
+    return;
   }
   tooltip.innerHTML = describeCell(i);
   tooltip.style.left = x + 14 + 'px';
@@ -168,7 +151,9 @@ renderer.domElement.addEventListener('pointermove', (e) => {
   }
 });
 
-function update(dt) {}
+function update(dt) {
+  stepMorph(performance.now());
+}
 // ---- CONTENT END ----
 
 const hud = document.getElementById('hud');
@@ -180,13 +165,13 @@ function animate(now) {
   update((now - prev) / 1000);
   prev = now;
   controls.update();
-  renderer.render(scene, camera);
+  renderViews();
 
   frames++;
   if (now - last > 500) {
     const fps = Math.round(frames * 1000 / (now - last));
     const r = renderer.info.render;
-    hud.textContent = `${hudInfo} · ${r.calls} calls · ${r.points} points · ${fps} FPS`;
+    hud.textContent = `${hudInfo} ${r.calls} calls ${r.points} points ${fps} FPS`;
     frames = 0; last = now;
   }
 }

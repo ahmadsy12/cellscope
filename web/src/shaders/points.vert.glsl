@@ -1,32 +1,43 @@
 attribute float aCluster;
-attribute float aValue;          // 0..1 gene expression
+attribute float aValue;
+attribute vec3 aPosB;
+attribute float aSelected;
+
 uniform float uWorldSize;
 uniform float uPxPerUnit;
 uniform float uHighlight;
-uniform float uShowExpression;   // 0 = cluster colours, 1 = expression
 uniform vec3 uPalette[12];
+uniform float uMix;
+uniform float uDimOthers;
+uniform float uShowPres;
 
 varying vec3 vColor;
 
 void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vec3 p = mix(position, aPosB, uMix);
+  vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
+  gl_PointSize = uWorldSize * uPxPerUnit / -mv.z;
 
-  float size = uWorldSize;
   int code = min(int(aCluster + 0.5), 11);
-  vec3 clusterColour = uPalette[code];
+  vColor = uPalette[code];
 
-  if (uShowExpression > 0.5) {
-    // Sequential: dark (low) to bright yellow (high) — simple and ordered
-    vColor = mix(vec3(0.1), vec3(1.0, 0.9, 0.2), aValue);
-  } else {
-    vColor = clusterColour;
+  if (uShowPres > 0.5) {
+    vColor = mix(vec3(0.2, 0.2, 0.2), vec3(1.0, 0.9, 0.2), clamp(aValue, 0.0, 1.0));
   }
 
-  if (uHighlight >= 0.0 && abs(aCluster - uHighlight) < 0.5) {
-    size *= 1.6;
+  if (uHighlight >= 0.0 && abs(aCluster - uHighlight) < 0.25) {
+    gl_PointSize *= 1.6;
     vColor = mix(vColor, vec3(1.0), 0.3);
   }
 
-  gl_PointSize = size * uPxPerUnit / -mv.z;
+  if (aSelected > 1.5) {
+    gl_PointSize *= 2.0;
+    vColor = vec3(1.0);
+  } else if (aSelected > 0.5) {
+    gl_PointSize *= 1.5;
+    vColor = mix(vColor, vec3(1.0), 0.5);
+  } else if (uDimOthers > 0.5) {
+    vColor *= 0.35;
+  }
 }

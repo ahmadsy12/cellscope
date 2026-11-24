@@ -12,5 +12,14 @@ async function loadBuffer(url) {
   return res.arrayBuffer();
 }
 
-export async function loadF32(url) { return new Float32Array(await loadBuffer(url)); }
-export async function loadU8(url)  { return new Uint8Array(await loadBuffer(url)); }
+export async function loadF32(url) {
+  return new Float32Array(await loadBuffer(url));
+}
+
+export async function loadU8(url) {
+  return new Uint8Array(await loadBuffer(url));
+}
+
+export async function loadU32(url) {
+  return new Uint32Array(await loadBuffer(url));
+}
