@@ -8,12 +8,19 @@
   </head>
   <body>
     <div id="app"></div>
+    <canvas id="lasso" style="position:fixed;inset:0;pointer-events:none;z-index:10;"></canvas>
     <div id="hud"></div>
     <div id="tooltip"></div>
     <div id="controls">
       <label>Embedding <select id="embedding"></select></label>
       <label><input type="checkbox" id="compare" /> Compare with</label>
       <select id="compare-with"></select>
+    </div>
+    <div id="panel">
+      <p id="de-status">Shift + drag to select cells</p>
+      <button id="de-clear">Clear selection</button>
+      <p>The genes below differ between the cells you selected and the rest. You chose the selection by looking at the data, so the p-values overstate the evidence: read them as a ranking, not as proof.</p>
+      <table id="de-table"></table>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>

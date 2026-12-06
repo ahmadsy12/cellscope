@@ -1,0 +1,6 @@
+﻿#panel { position: fixed; left: 12px; bottom: 12px; width: 360px; max-height: 45vh; overflow: auto; padding: 8px;
+background: rgba(20,22,26,0.9); color: #ddd; font: 12px/1.4 system-ui, sans-serif; }
+#panel table { border-collapse: collapse; width: 100%; }
+#panel td, #panel th { padding: 2px 4px; text-align: right; }
+#panel tbody tr { cursor: pointer; }
+#panel tbody tr:hover, #panel tbody tr:focus { background: #333; }

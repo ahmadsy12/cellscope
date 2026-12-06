@@ -24,3 +24,56 @@ canvas { display: block; }
   color: #ddd;
   font: 13px system-ui, sans-serif;
 }
+#panel {
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  width: 340px;
+  max-height: 55vh;
+  overflow: auto;
+  background: rgba(16, 17, 20, 0.9);
+  color: #f3f4f6;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 12px;
+  z-index: 20;
+  backdrop-filter: blur(6px);
+}
+
+#panel p {
+  margin: 6px 0;
+  line-height: 1.4;
+}
+
+#de-clear {
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+#de-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 8px;
+  font-size: 11px;
+}
+
+#de-table th,
+#de-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  text-align: left;
+}
+
+#de-table tbody tr {
+  cursor: pointer;
+}
+
+#de-table tbody tr:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
