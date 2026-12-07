@@ -3,7 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { loadManifest, loadU8 } from './data.js';
 import { listEmbeddings, loadPositions, loadPreservation } from './embeddings.js';
 import { initEmbeddingUI } from './ui-embeddings.js';
-import { renderViews, updateAspect, isSplit } from './compare.js';
+import { renderViews, updateAspect, isSplit, getComparePoints } from './compare.js';
 import { stepMorph, isMorphing } from './morph.js';
 import { initLasso } from './lasso.js';
 import { setSelection, clearSelection } from './selection.js';
@@ -13,6 +13,24 @@ import { connect } from './socket.js';
 const appEl = document.getElementById('app');
 const hudEl = document.getElementById('hud');
 const tooltipEl = document.getElementById('tooltip');
+
+function createCircleTexture() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  const grad = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+  grad.addColorStop(0, 'rgba(255,255,255,1)');
+  grad.addColorStop(0.75, 'rgba(255,255,255,0.95)');
+  grad.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(32, 32, 30, 0, Math.PI * 2);
+  ctx.fill();
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
 
 function updateHud() {
   const cs = window.cs;
@@ -24,35 +42,84 @@ function updateHud() {
   hudEl.textContent = parts.join(' | ');
 }
 
+
+
+function syncColorsToTargets(cs, colors) {
+  const mainAttr = cs.points && cs.points.geometry && cs.points.geometry.getAttribute('color');
+  if (mainAttr && mainAttr.array && mainAttr.array.length === colors.length) {
+    mainAttr.array.set(colors);
+    mainAttr.needsUpdate = true;
+  }
+  const cmpAttr = cs.pointsB && cs.pointsB.geometry && cs.pointsB.geometry.getAttribute('color');
+  if (cmpAttr && cmpAttr.array && cmpAttr.array.length === colors.length) {
+    cmpAttr.array.set(colors);
+    cmpAttr.needsUpdate = true;
+  }
+}
+
+function getGeneVal(values, i) {
+  if (!values) return 0;
+  if (Array.isArray(values) || ArrayBuffer.isView(values)) return Number(values[i] ?? 0);
+  if (typeof values === 'object') return Number(values[i] ?? values[String(i)] ?? 0);
+  return 0;
+}
+
+function applyDimmingState(cs) {
+  if (!cs || !cs.baseColors || !cs.manifest) return;
+  const n = cs.manifest.n_cells;
+  const sel = cs.selectedSet;
+  const hasSelection = sel && sel.size > 0;
+  const out = new Float32Array(n * 3);
+  const factor = hasSelection ? 0.16 : 1.0;
+  for (let i = 0; i < n; i++) {
+    const active = !hasSelection || sel.has(i);
+    const k = active ? 1.0 : factor;
+    out[3 * i] = cs.baseColors[3 * i] * k;
+    out[3 * i + 1] = cs.baseColors[3 * i + 1] * k;
+    out[3 * i + 2] = cs.baseColors[3 * i + 2] * k;
+  }
+  const mainAttr = cs.points && cs.points.geometry && cs.points.geometry.getAttribute('color');
+  if (mainAttr && mainAttr.array && mainAttr.array.length === out.length) {
+    mainAttr.array.set(out);
+    mainAttr.needsUpdate = true;
+  }
+  const cmpAttr = cs.pointsB && cs.pointsB.geometry && cs.pointsB.geometry.getAttribute('color');
+  if (cmpAttr && cmpAttr.array && cmpAttr.array.length === out.length) {
+    cmpAttr.array.set(out);
+    cmpAttr.needsUpdate = true;
+  }
+}
+
 function applyGeneColors(symbol, values) {
   const cs = window.cs;
-  if (!cs || !cs.points) return;
+  if (!cs || !cs.points || !cs.manifest) return;
   const n = cs.manifest.n_cells;
   const colors = new Float32Array(n * 3);
   let maxVal = 0;
   for (let i = 0; i < n; i++) {
-    const v = values[i] ?? 0;
-    if (v > maxVal) maxVal = v;
+    const v = getGeneVal(values, i);
+    if (Number.isFinite(v) && v > maxVal) maxVal = v;
   }
   const denom = maxVal > 0 ? maxVal : 1;
   for (let i = 0; i < n; i++) {
-    const t = Math.max(0, Math.min(1, (values[i] ?? 0) / denom));
+    const raw = getGeneVal(values, i);
+    const t = Math.max(0, Math.min(1, (Number.isFinite(raw) ? raw : 0) / denom));
     colors[3 * i] = 0.15 + 0.85 * t;
     colors[3 * i + 1] = 0.25 * (1 - t) + 0.65 * t;
     colors[3 * i + 2] = 0.85 * (1 - t) + 0.15 * t;
   }
-  const colorAttr = cs.points.geometry.getAttribute('color');
-  if (colorAttr) {
-    colorAttr.array.set(colors);
-    colorAttr.needsUpdate = true;
-  }
+  cs.baseColors = new Float32Array(colors);
+  cs.baseColors = new Float32Array(colors);
+  syncColorsToTargets(cs, colors);
+  applyDimmingState(cs);
+  applyDimmingState(cs);
   cs.activeGene = symbol;
   updateHud();
 }
 
 function applyClusterColors(clusters) {
   const cs = window.cs;
-  if (!cs || !cs.points) return;
+  if (!cs || !cs.points || !cs.manifest) return;
   const n = cs.manifest.n_cells;
   const palette = [
     [0.25, 0.62, 0.95],
@@ -72,13 +139,50 @@ function applyClusterColors(clusters) {
     colors[3 * i + 1] = g;
     colors[3 * i + 2] = b;
   }
-  const colorAttr = cs.points.geometry.getAttribute('color');
-  if (colorAttr) {
-    colorAttr.array.set(colors);
-    colorAttr.needsUpdate = true;
-  }
+  cs.baseColors = new Float32Array(colors);
+  cs.baseColors = new Float32Array(colors);
+  syncColorsToTargets(cs, colors);
+  applyDimmingState(cs);
+  applyDimmingState(cs);
   cs.activeGene = null;
   updateHud();
+}
+
+function pickNearestCell(targetPoints, mx, my, camera, mix, posBAttr) {
+  if (!targetPoints) return { idx: -1, d2: 0.025 };
+  const posAttr = targetPoints.geometry.getAttribute('position');
+  if (!posAttr) return { idx: -1, d2: 0.025 };
+
+  targetPoints.updateWorldMatrix(true, false);
+  const m = new THREE.Matrix4()
+    .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
+    .multiply(targetPoints.matrixWorld);
+  const el = m.elements;
+
+  let bestIdx = -1;
+  let bestD2 = 0.025;
+  for (let i = 0; i < posAttr.count; i++) {
+    let x = posAttr.getX(i);
+    let y = posAttr.getY(i);
+    let z = posAttr.getZ(i);
+    if (mix > 0 && posBAttr) {
+      x += (posBAttr.getX(i) - x) * mix;
+      y += (posBAttr.getY(i) - y) * mix;
+      z += (posBAttr.getZ(i) - z) * mix;
+    }
+    const w = el[3] * x + el[7] * y + el[11] * z + el[15];
+    if (w <= 0) continue;
+    const sx = (el[0] * x + el[4] * y + el[8] * z + el[12]) / w;
+    const sy = (el[1] * x + el[5] * y + el[9] * z + el[13]) / w;
+    const dx = sx - mx;
+    const dy = sy - my;
+    const d2 = dx * dx + dy * dy;
+    if (d2 < bestD2) {
+      bestD2 = d2;
+      bestIdx = i;
+    }
+  }
+  return { idx: bestIdx, d2: bestD2 };
 }
 
 async function init() {
@@ -118,10 +222,12 @@ async function init() {
   geometry.computeBoundingSphere();
 
   const material = new THREE.PointsMaterial({
-    size: 0.045,
+    size: 0.055,
+    map: createCircleTexture(),
+    alphaTest: 0.05,
     vertexColors: true,
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.92,
   });
 
   const points = new THREE.Points(geometry, material);
@@ -140,6 +246,7 @@ async function init() {
     renderer,
     controls,
     points,
+    pointsB: null,
     material,
     uniforms,
     embedding: initialEmb,
@@ -163,6 +270,13 @@ async function init() {
 
   initLasso((indices, mode) => {
     setSelection(indices, mode);
+    if (!window.cs) return;
+    if (!window.cs.selectedSet) window.cs.selectedSet = new Set();
+    if (mode === 'replace' || !mode) window.cs.selectedSet.clear();
+    if (Array.isArray(indices)) {
+      for (const idx of indices) window.cs.selectedSet.add(Number(idx));
+    }
+    applyDimmingState(window.cs);
   });
 
   document.addEventListener('socketstatus', (e) => {
@@ -171,7 +285,13 @@ async function init() {
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') clearSelection();
+    if (e.key === 'Escape') {
+      clearSelection();
+      if (window.cs && window.cs.selectedSet) {
+        window.cs.selectedSet.clear();
+        applyDimmingState(window.cs);
+      }
+    }
   });
 
   window.addEventListener('resize', () => {
@@ -191,51 +311,24 @@ async function init() {
     downPos = null;
     if (dist > 5 || !window.cs || !window.cs.points) return;
 
-    const posAttr = window.cs.points.geometry.getAttribute('position');
     const posBAttr = window.cs.points.geometry.getAttribute('aPosB');
     const mix = isMorphing() && window.cs.uniforms?.uMix ? window.cs.uniforms.uMix.value : 0;
-    if (!posAttr) return;
 
     const rect = renderer.domElement.getBoundingClientRect();
-    const viewW = isSplit() ? rect.width / 2 : rect.width;
-    const localX = (e.clientX - rect.left) % viewW;
+    const splitActive = isSplit();
+    const viewW = splitActive ? rect.width / 2 : rect.width;
+    const onRightHalf = splitActive && (e.clientX - rect.left) >= viewW;
+    const localX = onRightHalf ? (e.clientX - rect.left - viewW) : (e.clientX - rect.left);
     const mx = (localX / viewW) * 2 - 1;
     const my = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
-    window.cs.points.updateWorldMatrix(true, false);
     camera.updateMatrixWorld();
-    const m = new THREE.Matrix4()
-      .multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse)
-      .multiply(window.cs.points.matrixWorld);
-    const el = m.elements;
+    const targetObj = onRightHalf && getComparePoints() ? getComparePoints() : window.cs.points;
+    const hit = pickNearestCell(targetObj, mx, my, camera, mix, posBAttr);
 
-    let bestIdx = -1;
-    let bestD2 = 0.008;
-    for (let i = 0; i < posAttr.count; i++) {
-      let x = posAttr.getX(i);
-      let y = posAttr.getY(i);
-      let z = posAttr.getZ(i);
-      if (mix > 0 && posBAttr) {
-        x += (posBAttr.getX(i) - x) * mix;
-        y += (posBAttr.getY(i) - y) * mix;
-        z += (posBAttr.getZ(i) - z) * mix;
-      }
-      const w = el[3] * x + el[7] * y + el[11] * z + el[15];
-      if (w <= 0) continue;
-      const sx = (el[0] * x + el[4] * y + el[8] * z + el[12]) / w;
-      const sy = (el[1] * x + el[5] * y + el[9] * z + el[13]) / w;
-      const dx = sx - mx;
-      const dy = sy - my;
-      const d2 = dx * dx + dy * dy;
-      if (d2 < bestD2) {
-        bestD2 = d2;
-        bestIdx = i;
-      }
-    }
-
-    if (bestIdx >= 0) {
-      if (tooltipEl) tooltipEl.textContent = `Cell #${bestIdx} (cluster ${clusters[bestIdx] ?? '?'})`;
-      requestCellExplanation(bestIdx);
+    if (hit.idx >= 0) {
+      if (tooltipEl) tooltipEl.textContent = `Cell #${hit.idx} (cluster ${clusters[hit.idx] ?? '?'})`;
+      requestCellExplanation(hit.idx);
     } else {
       const st = document.getElementById('de-status');
       if (st) st.textContent = 'No cell under cursor — zoom in or click closer to a point';
