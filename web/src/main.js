@@ -354,13 +354,11 @@ async function init() {
     },
   });
 
-  function animate(now = performance.now()) {
-    requestAnimationFrame(animate);
+  renderer.setAnimationLoop((now = performance.now()) => {
     stepMorph(now);
-    controls.update();
+    if (!renderer.xr.isPresenting) controls.update();
     renderViews();
-  }
-  animate();
+  });
 }
 
 init();
