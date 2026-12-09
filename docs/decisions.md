@@ -1,66 +1,38 @@
-# CellScope — Part 6 (WebXR) Design Decisions & Layer Analysis
+# Part 6 - WebXR Notes & Decisions
 
-## 1. XR Design Choices & Justification
+## Why I picked these settings
 
-### Placement and Scale
-* **Choice:** **Tabletop model** (`XR_SCALE = 0.4`, `XR_POSITION = (0, 1.1, -0.8)`).
-* **Alternatives Considered:** Room-scale (`b`) and user-controlled scale (`c`).
-* **Justification:** Placing a `[-1, 1]` unit cube scaled to `0.4` produces an `0.8 m` wide cloud at `1.1 m` height and `0.8 m` forward along `-z`. This preserves a global structural overview of all cell clusters at chest/eye level while allowing natural physical inspection (leaning in or walking around) without the occlusion and disorientation of standing inside dense points at room scale.
+### Placement and scale
+I went with a tabletop setup at `(0, 1.35, -0.9)` with scale `0.55` when entering VR, and reset it back to `(0, 0, 0)` with scale `1` on `sessionend`. Full room scale felt too spread out for checking clusters at once, and a smaller tabletop view lets me see the whole cloud in front of me and grab it when I want a closer look.
 
-### Information Panel Reference Frame
-* **Choice:** **Hand-locked** (attached to `controllers[1]` at `(0, 0.06, -0.12)`, tilted `rotation.x = -0.6` on a `0.2 × 0.1 m` plane with a `512 × 256` high-contrast canvas texture).
-* **Alternatives Considered:** Object-locked (`b`), world-locked (`c`), and head-locked (`d`).
-* **Justification:** Attaching the panel to the non-pointing controller works like a wristwatch: it stays immediately accessible regardless of where the user walks or turns, never obscures the center of the field of view (unlike head-locked), and cannot get buried behind dense clusters (unlike object-locked).
+### Info panel
+I put the panel as `hand-locked` on the second controller. World-locked can stay behind you when you turn or move the cloud, and object-locked moves around with the points, whereas on the controller it stays easy to read without sitting right in the middle of the cells.
 
-### Navigation and Comfort
-* **Choice:** **No artificial locomotion + World-in-Hand manipulation** (`squeezestart` / `squeezeend` using `Object3D.attach(dataGroup)`), disabling `OrbitControls` while `renderer.xr.isPresenting` is active.
-* **Alternatives Considered:** Continuous thumbstick locomotion (`c`) and teleportation (`b`).
-* **Justification:** Avoiding continuous camera motion eliminates visually induced motion sickness (vection conflict). Using `attach()` preserves world transforms so the cloud never jumps when grabbed, letting users rotate and bring distant regions closer naturally.
+### Moving around and comfort
+I didn't add smooth locomotion because that easily makes people dizzy in VR. Instead, holding `Grip` (`squeeze`) attaches `dataGroup` to the controller so you can pull or turn the cloud directly, and releasing `Grip` puts it back in the scene at that spot.
 
-### Selection Modality
-* **Choice:** **Controller target-ray with trigger (`selectstart`)** using `raycaster.setFromXRController(controller)` and local-space threshold `uWorldSize / 2`.
-* **Alternatives Considered:** Gaze with dwell (`b`) and direct touch (`c`).
-* **Justification:** Raycasting in local object space remains scale-invariant when `dataGroup` is scaled to `0.4`, enabling precise selection across the entire `0.8 m` volume without arm fatigue from reaching repeatedly into the cloud.
+### Picking cells
+Using a ray from the controller with the trigger (`selectstart`) felt the most straightforward in VR. When it hits a point, it updates the panel and calls `onCell` so the explanation request still runs. In testing with the emulator, pointing the ray right onto a point takes a bit of care with controller angle/position, which is good to keep in mind.
 
----
+## Layer analysis & comfort
 
-## 2. Empirical Observations (J4: Far-Side Aiming & Frame Rate)
-* **Far-Side Selection:** Aiming at cells on the far side of the cloud (`+z` away from the user) is noticeably harder than front-facing cells due to angular jitter over distance and foreground cluster occlusion. Stereo disparity helps separate front and back layers in depth, while dimming unselected cells (`applyDimmingState`) reduces visual clutter around the target neighborhood. Grabbing and rotating `dataGroup` via the grip button (`squeeze`) provides the most reliable way to bring far-side clusters to the front before triggering selection.
-* **Stereo Point Sizing & Frame Rate:** Computing `gl_PointSize` via `length(modelViewMatrix[0].xyz) * projectionMatrix[1][1] * 0.5 * uViewportHeight / -mv.z` in `points.vert.glsl` with `onBeforeRender` keeps physical point sizes consistent across both eyes and matches desktop proportions. Driving rendering via `renderer.setAnimationLoop` and disabling split-screen compare in XR keeps frame timing synchronized with the headset refresh rate; logging frame intervals to the console confirms stable frame pacing without desktop HUD overhead.
+| Layer | What happens in my XR setup | Why it makes sense / comfort |
+| --- | --- | --- |
+| Spatial | Cloud starts at `(0, 1.35, -0.9)` with scale `0.55`, can be grabbed with `Grip`, and resets on `sessionend`. | Keeps the cloud reachable in front of you and avoids disorienting camera movement. |
+| Perceptual | Stereo view plus the hand-locked panel showing cell and cluster info. | Depth makes 3D shape easier to read than a flat view, and the panel stays legible on the hand. |
+| Interaction | Ray + `Trig` selects a cell and updates info; `Grip` moves the cloud. | Keeps cell selection separate from moving the dataset so they don't get mixed up. |
 
----
+## Desktop vs XR
 
-## 3. Layer Analysis (R4)
+On desktop, it is much easier to pick exact cells with the mouse, use lasso selection, and read the full gene table without wearing or emulating a headset. XR is better for getting a 3D feel of the cloud and moving it around directly, even though hitting single points with a ray can be a bit finicky.
 
-| Layer | Question | Design Decisions and Justification |
-| :--- | :--- | :--- |
-| **Spatial** | Scale, distance, reference frame, data placement, user position | **Tabletop placement** (`0.8 m` width at `(0, 1.1, -0.8)`) inside a single `dataGroup` (`THREE.Group`), with the user starting at `(0, 0, 0)` looking along `-z`. The information panel uses a **hand-locked** frame on `controllers[1]`, while data manipulation uses **world-in-hand** attachment (`controller.attach(dataGroup)`). |
-| **Perceptual** | Depth cues, point size, opacity/colour in headset, readable text, frame rate and latency | **Binocular stereo disparity** and **motion parallax** (head movement + object rotation) provide primary 3D structure cues, assisted by **perspective size attenuation** and **dimming of unselected cells** to mitigate lack of solid-surface occlusion. Point size uses per-eye `projectionMatrix[1][1]` and `uViewportHeight`. Text is rendered on a `512 × 256` `SRGBColorSpace` canvas (`#eee` on `#111`, `32px sans-serif`) for crisp legibility, driven by `renderer.setAnimationLoop`. |
-| **Interaction** | Selection, manipulation, navigation, menus, input modality, error recovery | **Point-and-trigger raycasting** (`selectstart`) selects individual cells and updates both the hand-locked panel and neighborhood highlighting. **Grip grab (`squeeze`)** translates/rotates `dataGroup` directly without moving the camera. Desktop 2D HUD and split-screen compare are suppressed in XR; exiting XR (`sessionend`) cleanly resets `dataGroup` transform and restores `OrbitControls`. |
+## Questions
 
----
+1. **How does moving from 2D desktop viewing to XR change spatial understanding of the single-cell data?**
+   You get real depth and can move your head or grab the cloud to inspect how clusters sit in 3D space instead of relying only on a 2D projection, though dense areas can still overlap and need moving or desktop checking.
 
-## 4. User Study Protocol & Methodological Scope (Desktop vs. XR)
-* **Tasks Evaluated (from Part 3):**
-  1. Locate a specified cell cluster (`cluster` identification).
-  2. Identify cells expressing a target marker gene.
-  3. Compare two cell selections / neighborhoods.
-* **Metrics Collected:** Task correctness (accuracy), completion time in seconds (efficiency), and subjective ratings (`0–10`) for **ease of use** and **discomfort**.
-* **What Can and Cannot Be Claimed (`n = 2–3` testers):** With only 2–3 participants, **statistical significance cannot be claimed** (no valid p-values or population-level generalization). However, this sample size is sufficient for **formative usability evaluation**: identifying recurring interaction bottlenecks (such as far-side ray jitter or wrist angle fatigue when reading the hand-locked panel), comparing qualitative workflow differences between 2D orbit navigation and 6-DOF manipulation, and verifying absence of acute cybersickness.
+2. **How do your reference frame and navigation choices support usability and comfort?**
+   Keeping the panel on the controller means I can read cell info easily without blocking the cloud, and moving the cloud with `Grip` instead of smooth locomotion avoids artificial motion sickness.
 
----
-
-## 5. Answers to Reflection Questions
-
-1. **Which desktop design decisions had to change fundamentally in XR, and why?**
-   * **Camera control & render loop:** Desktop `OrbitControls` and `requestAnimationFrame` had to be replaced by `renderer.setAnimationLoop` and gated with `!renderer.xr.isPresenting`, because the XR runtime controls stereo camera poses and display refresh timing.
-   * **Point-size projection math:** Fixed desktop `uPxPerUnit` broke in stereo because each eye has an asymmetric projection matrix and half-frame viewport; computing `gl_PointSize` from `projectionMatrix[1][1]`, `uViewportHeight`, and `length(modelViewMatrix[0].xyz)` was necessary so points scale properly per eye.
-   * **UI & layout:** HTML overlays (`HUD`, tooltips) and side-by-side split comparison (`compare.js`) do not render inside a stereo WebXR framebuffer and had to be replaced by an in-scene 3D canvas panel and single-view rendering.
-
-2. **Does the third dimension help the biology task, or does XR mostly help the feeling of exploring?**
-   * For **3D embeddings** (e.g., 3D UMAP/PCA where clusters fold or overlap in 2D projections), stereoscopic depth and parallax genuinely help disambiguate whether two clusters are truly adjacent or merely projected on top of one another, and direct rotation makes inspecting cluster boundaries faster. However, for **quantitative biological verification** (reading exact gene expression rankings, p-values, or comparing tables), desktop 2D views remain faster and more precise; thus XR adds real structural insight for spatial topology while primarily enhancing spatial exploration and intuition.
-
-3. **What risks (comfort, accessibility, misreading of depth) does immersion add for users of a scientific tool?**
-   * **Misreading of depth:** Transparent or additive point clouds lack true surface occlusion, so bright or larger points in the background can appear closer than dim foreground points (depth-order ambiguity).
-   * **Comfort & fatigue:** Holding controllers mid-air to aim rays at small distant points or tilting the wrist repeatedly to read a hand-locked panel causes arm/neck fatigue ("gorilla arm"), while any frame drop below native refresh rate induces eye strain or nausea.
-   * **Accessibility:** Dual-controller ray pointing and grip squeezing exclude users with limited upper-limb mobility or single-hand use unless supplemented by dwell-gaze or seated snap-turn alternatives.
+3. **What trade-offs did you observe between XR and Desktop workflows?**
+   XR gives a stronger sense of 3D space and direct grabbing, while desktop is faster and cleaner for fine selection, multi-cell work, and reading tables.

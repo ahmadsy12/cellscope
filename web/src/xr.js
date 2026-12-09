@@ -3,8 +3,8 @@ import { VRButton } from 'three/addons/webxr/VRButton.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
 
 // Tabletop placement choice: overview at comfortable height while allowing grab-and-scale
-const XR_SCALE = 0.4;
-const XR_POSITION = new THREE.Vector3(0, 1.1, -0.8);
+const XR_SCALE = 0.55;
+const XR_POSITION = new THREE.Vector3(0, 1.35, -0.9);
 
 export function initXR({ describe, onCell }) {
   const { renderer, scene, controls, dataGroup } = window.cs;
@@ -19,6 +19,7 @@ export function initXR({ describe, onCell }) {
   });
 
   renderer.xr.addEventListener('sessionend', () => {
+    scene.attach(dataGroup);
     dataGroup.scale.setScalar(1);
     dataGroup.position.set(0, 0, 0);
     dataGroup.quaternion.identity();
@@ -58,6 +59,7 @@ export function initXR({ describe, onCell }) {
     const worldSize = uniforms?.uWorldSize?.value ?? points.material?.size ?? 0.055;
     raycaster.params.Points.threshold = worldSize / 2;
     const hit = raycaster.intersectObject(points)[0];
+    console.log("XR select hit:", hit ? hit.index : null);
     if (!hit) return;
     panel.write(describe(hit.index));
     onCell(hit.index);
