@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import { loadPositions } from './embeddings.js';
 
 let split = false, sceneB = null, pointsB = null, dividerEl = null;
@@ -44,6 +44,7 @@ export async function showCompare(name) {
   window.cs.pointsB = pointsB;
   sceneB = new THREE.Scene();
   sceneB.background = scene.background;
+  if (points.onBeforeRender) pointsB.onBeforeRender = points.onBeforeRender;
   sceneB.add(pointsB);
   split = true;
   ensureDivider().style.display = 'block';
@@ -68,7 +69,7 @@ export function updateAspect() {
 
 export function renderViews() {
   const { renderer, scene, camera } = window.cs;
-  if (!split) {
+  if (!split || window.cs?.renderer?.xr?.isPresenting) {
     renderer.render(scene, camera);
     return;
   }

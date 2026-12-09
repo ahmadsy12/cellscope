@@ -4,7 +4,7 @@ attribute vec3 aPosB;
 attribute float aSelected;
 
 uniform float uWorldSize;
-uniform float uPxPerUnit;
+uniform float uViewportHeight;
 uniform float uHighlight;
 uniform vec3 uPalette[12];
 uniform float uMix;
@@ -17,7 +17,7 @@ void main() {
   vec3 p = mix(position, aPosB, uMix);
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
-  gl_PointSize = uWorldSize * uPxPerUnit / -mv.z;
+  gl_PointSize = uWorldSize * length(modelViewMatrix[0].xyz) * projectionMatrix[1][1] * 0.5 * uViewportHeight / -mv.z;
 
   int code = min(int(aCluster + 0.5), 11);
   vColor = uPalette[code];

@@ -1,4 +1,4 @@
-﻿import * as THREE from 'three';
+import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { loadManifest, loadU8 } from './data.js';
 import { listEmbeddings, loadPositions, loadPreservation } from './embeddings.js';
@@ -9,6 +9,7 @@ import { initLasso } from './lasso.js';
 import { setSelection, clearSelection } from './selection.js';
 import { initPanel, requestCellExplanation } from './panel.js';
 import { connect } from './socket.js';
+import { initXR } from './xr.js';
 
 const appEl = document.getElementById('app');
 const hudEl = document.getElementById('hud');
@@ -200,6 +201,8 @@ async function init() {
     : new Uint8Array(n);
 
   const scene = new THREE.Scene();
+  const dataGroup = new THREE.Group();
+  scene.add(dataGroup);
   scene.background = new THREE.Color(0x0f1117);
 
   const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.01, 500);
@@ -231,15 +234,21 @@ async function init() {
   });
 
   const points = new THREE.Points(geometry, material);
-  scene.add(points);
+  dataGroup.add(points);
 
   const uniforms = {
+    uViewportHeight: { value: 1 },
     uMix: { value: 0 },
     uDimOthers: { value: 0 },
   };
 
+  const viewport = new THREE.Vector4();
+  function setViewportHeight(r) { r.getCurrentViewport(viewport); uniforms.uViewportHeight.value = viewport.w; }
+  points.onBeforeRender = setViewportHeight;
+
   window.cs = {
     ...window.cs,
+    dataGroup,
     manifest,
     scene,
     camera,
@@ -337,6 +346,13 @@ async function init() {
 
   connect();
   updateHud();
+  window.cs.xr = initXR({
+    describe: (i) => [`Cell #${i}`, `Cluster: ${clusters[i] ?? '?'}`],
+    onCell: (i) => {
+      if (tooltipEl) tooltipEl.textContent = `Cell #${i} (cluster ${clusters[i] ?? '?'})`;
+      requestCellExplanation(i);
+    },
+  });
 
   function animate(now = performance.now()) {
     requestAnimationFrame(animate);
